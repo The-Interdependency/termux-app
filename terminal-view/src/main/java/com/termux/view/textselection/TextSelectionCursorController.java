@@ -90,7 +90,7 @@ public class TextSelectionCursorController implements CursorController {
 
     public void setInitialTextSelectionPosition(MotionEvent event) {
         int[] columnAndRow = terminalView.getColumnAndRow(event, true);
-        mSelX1 = mSelX2 = columnAndRow[0];
+        mSelX1 = mSelX2 = Math.max(0, Math.min(columnAndRow[0], terminalView.mEmulator.mColumns - 1));
         mSelY1 = mSelY2 = columnAndRow[1];
 
         TerminalBuffer screen = terminalView.mEmulator.getScreen();
@@ -219,10 +219,6 @@ public class TextSelectionCursorController implements CursorController {
         if (handle == mStartHandle) {
             mSelX1 = terminalView.getCursorX(x);
             mSelY1 = terminalView.getCursorY(y);
-            if (mSelX1 < 0) {
-                mSelX1 = 0;
-            }
-
             if (mSelY1 < -scrollRows) {
                 mSelY1 = -scrollRows;
 
@@ -234,6 +230,7 @@ public class TextSelectionCursorController implements CursorController {
             if (mSelY1 > mSelY2) {
                 mSelY1 = mSelY2;
             }
+            mSelX1 = screen.getSelectionColumn(mSelX1, mSelY1);
             if (mSelY1 == mSelY2 && mSelX1 > mSelX2) {
                 mSelX1 = mSelX2;
             }
@@ -256,15 +253,9 @@ public class TextSelectionCursorController implements CursorController {
                 terminalView.setTopRow(topRow);
             }
 
-            mSelX1 = screen.getSelectionColumn(mSelX1, mSelY1);
-
         } else {
             mSelX2 = terminalView.getCursorX(x);
             mSelY2 = terminalView.getCursorY(y);
-            if (mSelX2 < 0) {
-                mSelX2 = 0;
-            }
-
             if (mSelY2 < -scrollRows) {
                 mSelY2 = -scrollRows;
             } else if (mSelY2 > terminalView.mEmulator.mRows - 1) {
@@ -274,6 +265,7 @@ public class TextSelectionCursorController implements CursorController {
             if (mSelY1 > mSelY2) {
                 mSelY2 = mSelY1;
             }
+            mSelX2 = screen.getSelectionColumn(mSelX2, mSelY2);
             if (mSelY1 == mSelY2 && mSelX1 > mSelX2) {
                 mSelX2 = mSelX1;
             }
@@ -296,7 +288,6 @@ public class TextSelectionCursorController implements CursorController {
                 terminalView.setTopRow(topRow);
             }
 
-            mSelX2 = screen.getSelectionColumn(mSelX2, mSelY2);
         }
 
         terminalView.invalidate();
