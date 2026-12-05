@@ -46,6 +46,30 @@ public class ScreenBufferTest extends TerminalTestCase {
 		assertEquals("ABC\nFG", mTerminal.getScreen().getSelectedText(0, 0, 1, 1, true, true));
 	}
 
+	public void testSelectionColumnAfterCombiningCharacters() {
+		withTerminalSized(8, 2).enterString("e\u0301\uDB40\uDD00a\uD83D\uDE00bc");
+		TerminalBuffer screen = mTerminal.getScreen();
+		// The accent and supplementary variation selector occupy no columns.
+		assertEquals(1, screen.getSelectionColumn(1, 0));
+		assertEquals(2, screen.getSelectionColumn(2, 0));
+		// The emoji spans [2, 4). Only the boundary inside it snaps forward.
+		assertEquals(4, screen.getSelectionColumn(3, 0));
+		assertEquals(4, screen.getSelectionColumn(4, 0));
+		assertEquals(5, screen.getSelectionColumn(5, 0));
+		assertEquals("c", screen.getSelectedText(screen.getSelectionColumn(5, 0), 0, 5, 0));
+	}
+
+	public void testSelectionAtRightEdgeOfWideCharacter() {
+		withTerminalSized(8, 2).enterString("e\u030112345\uD83D\uDE00");
+		TerminalBuffer screen = mTerminal.getScreen();
+		for (int touch : new int[] { 7, 8, 10 }) {
+			int column = screen.getSelectionColumn(touch, 0);
+			assertEquals(7, column);
+			assertEquals("\uD83D\uDE00", screen.getSelectedText(column, 0, column, 0));
+		}
+		assertEquals(0, screen.getSelectionColumn(-1, 0));
+	}
+
 	public void testGetWordAtLocation() {
 		withTerminalSized(5, 3).enterString("ABCDEFGHIJ\r\nKLMNO");
 		assertEquals("ABCDEFGHIJKLMNO", mTerminal.getScreen().getWordAtLocation(0, 0));

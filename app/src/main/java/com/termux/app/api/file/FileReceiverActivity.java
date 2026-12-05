@@ -29,8 +29,6 @@ import com.termux.shared.termux.settings.properties.TermuxPropertyConstants;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileNotFoundException;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -87,7 +85,7 @@ public class FileReceiverActivity extends AppCompatActivity {
                     String subject = IntentUtils.getStringExtraIfSet(intent, Intent.EXTRA_SUBJECT, null);
                     if (subject == null) subject = sharedTitle;
                     if (subject != null) subject += ".txt";
-                    promptNameAndSave(new ByteArrayInputStream(sharedText.getBytes(StandardCharsets.UTF_8)), subject);
+                    promptNameAndSave(() -> new ByteArrayInputStream(sharedText.getBytes(StandardCharsets.UTF_8)), subject);
                 }
             } else {
                 showErrorDialogAndQuit("Send action without content - nothing to save.");
@@ -113,12 +111,7 @@ public class FileReceiverActivity extends AppCompatActivity {
                 }
 
                 File file = new File(path);
-                try {
-                    FileInputStream in = new FileInputStream(file);
-                    promptNameAndSave(in, file.getName());
-                } catch (FileNotFoundException e) {
-                    showErrorDialogAndQuit("Cannot open file: " + e.getMessage() + ".");
-                }
+                promptNameAndSave(() -> new FileInputStream(file), file.getName());
             } else {
                 showErrorDialogAndQuit("Unable to receive any file or URL.");
             }
@@ -151,18 +144,24 @@ public class FileReceiverActivity extends AppCompatActivity {
             if (attachmentFileName == null) attachmentFileName = subjectFromIntent;
             if (attachmentFileName == null) attachmentFileName = UriUtils.getUriFileBasename(uri, true);
 
-            InputStream in = getContentResolver().openInputStream(uri);
-            promptNameAndSave(in, attachmentFileName);
+            promptNameAndSave(() -> {
+                try {
+                    return getContentResolver().openInputStream(uri);
+                } catch (RuntimeException e) {
+                    throw new IOException("Cannot open shared content " + uri, e);
+                }
+            }, attachmentFileName);
         } catch (Exception e) {
             showErrorDialogAndQuit("Unable to handle shared content:\n\n" + e.getMessage());
             Logger.logStackTraceWithMessage(LOG_TAG, "handleContentUri(uri=" + uri + ") failed", e);
         }
     }
 
-    void promptNameAndSave(final InputStream in, final String attachmentFileName) {
+    void promptNameAndSave(ReceivedFile.OpenInput openInput, final String attachmentFileName) {
+        ReceivedFile.Source source = ReceivedFile.openOnSave(openInput);
         TextInputDialogUtils.textInput(this, R.string.title_file_received, attachmentFileName,
             R.string.action_file_received_edit, text -> {
-                File outFile = saveStreamWithName(in, text);
+                File outFile = saveWithName(source, text);
                 if (outFile == null) return;
 
                 final File editorProgramFile = new File(EDITOR_PROGRAM);
@@ -185,7 +184,7 @@ public class FileReceiverActivity extends AppCompatActivity {
                 finish();
             },
             R.string.action_file_received_open_directory, text -> {
-                if (saveStreamWithName(in, text) == null) return;
+                if (saveWithName(source, text) == null) return;
 
                 Intent executeIntent = new Intent(TERMUX_SERVICE.ACTION_SERVICE_EXECUTE);
                 executeIntent.putExtra(TERMUX_SERVICE.EXTRA_WORKDIR, TERMUX_RECEIVEDIR);
@@ -199,6 +198,10 @@ public class FileReceiverActivity extends AppCompatActivity {
     }
 
     public File saveStreamWithName(InputStream in, String attachmentFileName) {
+        return saveWithName(output -> ReceivedFile.copy(in, output), attachmentFileName);
+    }
+
+    private File saveWithName(ReceivedFile.Source source, String attachmentFileName) {
         File receiveDir = new File(TERMUX_RECEIVEDIR);
 
         if (DataUtils.isNullOrEmpty(attachmentFileName)) {
@@ -206,22 +209,16 @@ public class FileReceiverActivity extends AppCompatActivity {
             return null;
         }
 
-        if (!receiveDir.isDirectory() && !receiveDir.mkdirs()) {
+        if (!receiveDir.mkdirs() && !receiveDir.isDirectory()) {
             showErrorDialogAndQuit("Cannot create directory: " + receiveDir.getAbsolutePath());
             return null;
         }
 
         try {
             final File outFile = new File(receiveDir, attachmentFileName);
-            try (FileOutputStream f = new FileOutputStream(outFile)) {
-                byte[] buffer = new byte[4096];
-                int readBytes;
-                while ((readBytes = in.read(buffer)) > 0) {
-                    f.write(buffer, 0, readBytes);
-                }
-            }
+            ReceivedFile.save(source, outFile);
             return outFile;
-        } catch (IOException e) {
+        } catch (IOException | SecurityException e) {
             showErrorDialogAndQuit("Error saving file:\n\n" + e);
             Logger.logStackTraceWithMessage(LOG_TAG, "Error saving file", e);
             return null;
