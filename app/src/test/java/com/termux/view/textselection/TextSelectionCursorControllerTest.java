@@ -2,6 +2,7 @@ package com.termux.view.textselection;
 
 import android.view.MotionEvent;
 import com.termux.terminal.TerminalEmulator;
+import com.termux.terminal.TerminalOutput;
 import com.termux.view.TerminalView;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -26,7 +27,15 @@ public class TextSelectionCursorControllerTest {
             @Override public int getCursorX(float x) { return (int) x; }
             @Override public int getCursorY(float y) { return (int) y; }
         };
-        view.mEmulator = new TerminalEmulator(null, 6, 2, 1, 1, 4, null);
+        TerminalOutput output = new TerminalOutput() {
+            @Override public void write(byte[] data, int offset, int count) {}
+            @Override public void titleChanged(String oldTitle, String newTitle) {}
+            @Override public void onCopyTextToClipboard(String text) {}
+            @Override public void onPasteTextFromClipboard() {}
+            @Override public void onBell() {}
+            @Override public void onColorsChanged() {}
+        };
+        view.mEmulator = new TerminalEmulator(output, 6, 2, 1, 1, 4, null);
         byte[] text = "e\u0301中  Z".getBytes(StandardCharsets.UTF_8);
         view.mEmulator.append(text, text.length);
         TextSelectionCursorController controller = new TextSelectionCursorController(view);

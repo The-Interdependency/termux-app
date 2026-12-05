@@ -18,7 +18,20 @@ final class ReceivedFile {
         void writeTo(OutputStream output) throws IOException;
     }
 
+    interface OpenInput {
+        InputStream open() throws IOException;
+    }
+
     private ReceivedFile() {}
+
+    // Defer opening until the user chooses to save, and close before publishing the file.
+    static Source openOnSave(OpenInput opener) {
+        return output -> {
+            try (InputStream input = opener.open()) {
+                copy(input, output);
+            }
+        };
+    }
 
     static void copy(InputStream input, OutputStream output) throws IOException {
         if (input == null) throw new IOException("The content provider did not open the shared file");
@@ -70,7 +83,7 @@ final class ReceivedFile {
     }
 
     private static File resolveTarget(File destination) throws IOException {
-        File target = destination.getCanonicalFile();
+        File target = canonicalDestination(destination);
         // getCanonicalFile can leave a dangling final link unresolved. Follow it just as
         // opening the destination for writing would, so the newly created file is its referent.
         for (int links = 0; !target.exists(); links++) {
@@ -78,12 +91,19 @@ final class ReceivedFile {
                 String value = Os.readlink(target.getPath());
                 if (links == 40) throw new IOException("Too many symbolic links at " + destination);
                 File next = new File(value);
-                target = (next.isAbsolute() ? next : new File(target.getParentFile(), value)).getCanonicalFile();
+                target = canonicalDestination(next.isAbsolute() ? next : new File(target.getParentFile(), value));
             } catch (ErrnoException e) {
                 if (e.errno == OsConstants.ENOENT || e.errno == OsConstants.EINVAL) break;
                 throw new IOException("Cannot resolve " + destination, e);
             }
         }
         return target;
+    }
+
+    private static File canonicalDestination(File destination) throws IOException {
+        File parent = destination.getAbsoluteFile().getParentFile();
+        if (parent == null || !parent.isDirectory())
+            throw new IOException("Destination directory does not exist for " + destination);
+        return destination.getCanonicalFile();
     }
 }

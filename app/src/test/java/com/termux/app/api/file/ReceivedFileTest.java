@@ -14,6 +14,7 @@ import org.robolectric.annotation.Config;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FilterInputStream;
 import java.io.IOException;
@@ -39,11 +40,8 @@ public class ReceivedFileTest {
         Path storage = folder.newFolder("storage").toPath();
         Path alias = Files.createSymbolicLink(folder.getRoot().toPath().resolve("downloads"), storage);
         Path original = Files.write(storage.resolve("example"), bytes);
-        ReceivedFile.save(output -> {
-            try (InputStream in = new FilterInputStream(Files.newInputStream(original)) {}) {
-                ReceivedFile.copy(in, output);
-            }
-        }, alias.resolve("example").toFile());
+        ReceivedFile.save(ReceivedFile.openOnSave(
+            () -> new FilterInputStream(Files.newInputStream(original)) {}), alias.resolve("example").toFile());
         assertArrayEquals(bytes, Files.readAllBytes(original));
         assertArrayEquals(new String[]{"example"}, storage.toFile().list());
         assertTrue(Files.isSymbolicLink(alias));
@@ -73,6 +71,32 @@ public class ReceivedFileTest {
         assertArrayEquals(new String[]{"target"}, folder.getRoot().list());
     }
 
+    @Test public void providerIsOpenedOnSaveAndClosedBeforeReplacingDestination() throws IOException {
+        Path target = Files.write(folder.newFile("target").toPath(), bytes);
+        int[] calls = {0, 0};
+        ReceivedFile.Source source = ReceivedFile.openOnSave(() -> {
+            calls[0]++;
+            return new ByteArrayInputStream(new byte[]{77}) {
+                @Override public void close() throws IOException {
+                    calls[1]++;
+                    throw new IOException("provider failed on close");
+                }
+            };
+        });
+        assertArrayEquals(new int[]{0, 0}, calls);
+        assertThrows(IOException.class, () -> ReceivedFile.save(source, target.toFile()));
+        assertArrayEquals(new int[]{1, 1}, calls);
+        assertArrayEquals(bytes, Files.readAllBytes(target));
+    }
+
+    @Test public void refusesReadOnlyDestination() throws IOException {
+        Path target = Files.write(folder.newFile("target").toPath(), bytes);
+        Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("r--r--r--"));
+        org.junit.Assume.assumeFalse("Privileged process can still write", target.toFile().canWrite());
+        assertThrows(IOException.class, () -> ReceivedFile.save(out -> out.write(11), target.toFile()));
+        assertArrayEquals(bytes, Files.readAllBytes(target));
+    }
+
     @Test public void commitFailureKeepsNewDestinationAndCleansUp() throws IOException {
         File target = new File(folder.getRoot(), "target");
         assertThrows(IOException.class, () -> ReceivedFile.save(out -> {
@@ -81,6 +105,13 @@ public class ReceivedFileTest {
         }, target));
         assertTrue(target.isDirectory());
         assertArrayEquals(new String[]{"target"}, folder.getRoot().list());
+    }
+
+    @Test public void preservesUnresolvableDestinationParents() throws IOException {
+        Path target = Files.write(folder.newFile("target").toPath(), bytes);
+        File invalid = new File(folder.getRoot(), "missing/../target");
+        assertThrows(IOException.class, () -> ReceivedFile.save(out -> out.write(1), invalid));
+        assertArrayEquals(bytes, Files.readAllBytes(target));
     }
 
     // Robolectric 4.10 does not emulate readlink, chmod or permission bits in stat.

@@ -157,17 +157,8 @@ public class FileReceiverActivity extends AppCompatActivity {
         }
     }
 
-    interface OpenSharedInput {
-        InputStream open() throws IOException;
-    }
-
-    void promptNameAndSave(OpenSharedInput openInput, final String attachmentFileName) {
-        // Open only after the user chooses to save. A provider may report an I/O failure on close.
-        ReceivedFile.Source source = output -> {
-            try (InputStream input = openInput.open()) {
-                ReceivedFile.copy(input, output);
-            }
-        };
+    void promptNameAndSave(ReceivedFile.OpenInput openInput, final String attachmentFileName) {
+        ReceivedFile.Source source = ReceivedFile.openOnSave(openInput);
         TextInputDialogUtils.textInput(this, R.string.title_file_received, attachmentFileName,
             R.string.action_file_received_edit, text -> {
                 File outFile = saveWithName(source, text);
