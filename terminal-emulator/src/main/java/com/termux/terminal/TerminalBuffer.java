@@ -114,6 +114,17 @@ public final class TerminalBuffer {
         return getSelectedText(0, -getActiveTranscriptRows(), mColumns, mScreenRows, true, true).trim();
     }
 
+    /** Snap a selection handle to the right of a wide character, within the selectable cells. */
+    public int getSelectionColumn(int column, int row) {
+        if (column <= 0) return 0;
+        if (column >= mColumns - 1) return mColumns - 1;
+        TerminalRow line = mLines[externalToInternalRow(row)];
+        if (line.mHasNonOneWidthOrSurrogateChars && line.wideDisplayCharacterStartingAt(column - 1)) {
+            return column + 1;
+        }
+        return column;
+    }
+
     public String getSelectedText(int selX1, int selY1, int selX2, int selY2) {
         return getSelectedText(selX1, selY1, selX2, selY2, true);
     }

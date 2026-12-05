@@ -163,6 +163,83 @@ public class TerminalRowTest extends TestCase {
 		assertLineStartsWith('a', ' ', ONE_JAVA_CHAR_DISPLAY_WIDTH_TWO_2, ' ');
 	}
 
+	public void testWideOverwriteRemovesBothCellsWithTheirMarks() {
+		row.setChar(0, 'a', 1);
+		row.setChar(0, DIARESIS_CODEPOINT, 1);
+		row.setChar(1, TWO_JAVA_CHARS_DISPLAY_WIDTH_ONE_1, 2);
+		row.setChar(1, 0x0301, 2);
+		row.setChar(1, 0xE0100, 2);
+		row.setChar(2, 'x', 3);
+		row.setChar(2, DIARESIS_CODEPOINT, 3);
+
+		row.setChar(0, TWO_JAVA_CHARS_DISPLAY_WIDTH_TWO_1, 4);
+
+		assertLineStartsWith(TWO_JAVA_CHARS_DISPLAY_WIDTH_TWO_1, 'x', DIARESIS_CODEPOINT, ' ');
+		assertColumnCharIndicesStartsWith(0, 0, 2, 4);
+		assertEquals(COLUMNS + 1, row.getSpaceUsed());
+		assertEquals(3, row.getStyle(2));
+	}
+
+	public void testOverlappingCopyPreservesTextAndStyles() {
+		row.setChar(0, 'a', 1);
+		row.setChar(1, 'b', 2);
+		row.setChar(1, DIARESIS_CODEPOINT, 2);
+		row.setChar(2, TWO_JAVA_CHARS_DISPLAY_WIDTH_TWO_1, 3);
+		row.setChar(3, 0xE0100, 6);
+		row.setChar(4, 'x', 4);
+
+		row.copyInterval(row, 0, 5, 1);
+
+		assertLineStartsWith('a', 'a', 'b', DIARESIS_CODEPOINT, TWO_JAVA_CHARS_DISPLAY_WIDTH_TWO_1, 0xE0100, 'x', ' ');
+		assertEquals(1, row.getStyle(1));
+		assertEquals(2, row.getStyle(2));
+		assertEquals(3, row.getStyle(3));
+		assertEquals(6, row.getStyle(4));
+		assertEquals(4, row.getStyle(5));
+
+		row.copyInterval(row, 1, 6, 0);
+
+		assertLineStartsWith('a', 'b', DIARESIS_CODEPOINT, TWO_JAVA_CHARS_DISPLAY_WIDTH_TWO_1, 0xE0100, 'x', 'x', ' ');
+		assertEquals(1, row.getStyle(0));
+		assertEquals(2, row.getStyle(1));
+		assertEquals(3, row.getStyle(2));
+		assertEquals(6, row.getStyle(3));
+		assertEquals(4, row.getStyle(4));
+	}
+
+	public void testCopyBetweenRowsUsesSourceCellOffsets() {
+		TerminalRow source = new TerminalRow(6, TextStyle.NORMAL);
+		source.setChar(2, TWO_JAVA_CHARS_DISPLAY_WIDTH_TWO_1, 3);
+		source.setChar(3, DIARESIS_CODEPOINT, 6);
+		source.setChar(4, 'x', 4);
+
+		row.copyInterval(source, 2, 5, 0);
+
+		assertLineStartsWith(TWO_JAVA_CHARS_DISPLAY_WIDTH_TWO_1, DIARESIS_CODEPOINT, 'x', ' ');
+		assertEquals(3, row.getStyle(0));
+		assertEquals(6, row.getStyle(1));
+		assertEquals(4, row.getStyle(2));
+	}
+
+	public void testCopyClippedWideCellsAsStyledSpaces() {
+		TerminalRow source = new TerminalRow(6, TextStyle.NORMAL);
+		source.setChar(1, TWO_JAVA_CHARS_DISPLAY_WIDTH_TWO_1, 1);
+		source.setChar(2, DIARESIS_CODEPOINT, 2);
+		source.setChar(2, 0xE0100, 2);
+		source.setChar(3, 'a', 3);
+		source.setChar(4, ONE_JAVA_CHAR_DISPLAY_WIDTH_TWO_1, 4);
+		source.setChar(5, DIARESIS_CODEPOINT, 5);
+		for (int column = 0; column < 4; column++) row.setChar(column, 'z', 6);
+
+		row.copyInterval(source, 2, 5, 0);
+
+		assertLineStartsWith(' ', 'a', ' ', 'z');
+		assertEquals(2, row.getStyle(0));
+		assertEquals(3, row.getStyle(1));
+		assertEquals(4, row.getStyle(2));
+		assertEquals(6, row.getStyle(3));
+	}
+
 	/** Just as {@link #testDoubleWidth()} but requires a surrogate pair. */
 	public void testDoubleWidthSurrogage() {
 		row.setChar(0, 'a', 0);
