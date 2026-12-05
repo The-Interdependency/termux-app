@@ -16,6 +16,7 @@ import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * A terminal session, consisting of a process coupled to a terminal interface.
@@ -32,6 +33,8 @@ public final class TerminalSession extends TerminalOutput {
 
     private static final int MSG_NEW_INPUT = 1;
     private static final int MSG_PROCESS_EXITED = 4;
+    // Every pending byte must fit in one main-thread drain.
+    static final int PROCESS_INPUT_CAPACITY = 64 * 1024;
 
     public final String mHandle = UUID.randomUUID().toString();
 
@@ -41,7 +44,9 @@ public final class TerminalSession extends TerminalOutput {
      * A queue written to from a separate thread when the process outputs, and read by main thread to process by
      * terminal emulator.
      */
-    final ByteQueue mProcessToTerminalIOQueue = new ByteQueue(64 * 1024);
+    final ByteQueue mProcessToTerminalIOQueue = new ByteQueue(PROCESS_INPUT_CAPACITY);
+    /** Whether a {@link #MSG_NEW_INPUT} wakeup is queued for the main thread. */
+    private final AtomicBoolean mNewInputMessagePending = new AtomicBoolean();
     /**
      * A queue written to from the main thread due to user interaction, and read by another thread which forwards by
      * writing to the {@link #mTerminalFileDescriptor}.
@@ -134,13 +139,7 @@ public final class TerminalSession extends TerminalOutput {
             @Override
             public void run() {
                 try (InputStream termIn = new FileInputStream(terminalFileDescriptorWrapped)) {
-                    final byte[] buffer = new byte[4096];
-                    while (true) {
-                        int read = termIn.read(buffer);
-                        if (read == -1) return;
-                        if (!mProcessToTerminalIOQueue.write(buffer, 0, read)) return;
-                        mMainThreadHandler.sendEmptyMessage(MSG_NEW_INPUT);
-                    }
+                    readProcessOutput(termIn);
                 } catch (Exception e) {
                     // Ignore, just shutting down.
                 }
@@ -171,6 +170,21 @@ public final class TerminalSession extends TerminalOutput {
             }
         }.start();
 
+    }
+
+    /** Read the PTY on the session's input thread until EOF or shutdown. */
+    void readProcessOutput(InputStream termIn) throws IOException {
+        final byte[] buffer = new byte[4096];
+        int read;
+        while ((read = termIn.read(buffer)) != -1) {
+            if (!mProcessToTerminalIOQueue.write(buffer, 0, read)) return;
+            if (mNewInputMessagePending.compareAndSet(false, true) &&
+                !mMainThreadHandler.sendEmptyMessage(MSG_NEW_INPUT)) {
+                // A quitting Looper cannot service this queue.
+                mNewInputMessagePending.set(false);
+                return;
+            }
+        }
     }
 
     /** Write data to the shell process. */
@@ -336,10 +350,15 @@ public final class TerminalSession extends TerminalOutput {
     @SuppressLint("HandlerLeak")
     class MainThreadHandler extends Handler {
 
-        final byte[] mReceiveBuffer = new byte[64 * 1024];
+        final byte[] mReceiveBuffer = new byte[PROCESS_INPUT_CAPACITY];
 
         @Override
         public void handleMessage(Message msg) {
+            // Clear this before reading so input written concurrently after the queue is drained
+            // can schedule the next wakeup. Only one MSG_NEW_INPUT remains queued at a time without
+            // scanning the main thread's MessageQueue.
+            if (msg.what == MSG_NEW_INPUT) mNewInputMessagePending.set(false);
+
             int bytesRead = mProcessToTerminalIOQueue.read(mReceiveBuffer, false);
             if (bytesRead > 0) {
                 mEmulator.append(mReceiveBuffer, bytesRead);
