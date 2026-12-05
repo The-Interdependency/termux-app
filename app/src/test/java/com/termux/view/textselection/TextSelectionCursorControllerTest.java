@@ -19,14 +19,8 @@ import static org.junit.Assert.assertEquals;
 public class TextSelectionCursorControllerTest {
     @Test
     public void draggingEitherHandleAcrossTheOtherKeepsTheWideGlyphSelected() {
-        // Use cell coordinates for touch events, independent of device font metrics.
-        TerminalView view = new TerminalView(RuntimeEnvironment.getApplication(), null) {
-            @Override public int[] getColumnAndRow(MotionEvent event, boolean relativeToScroll) {
-                return new int[] { (int) event.getX(), (int) event.getY() };
-            }
-            @Override public int getCursorX(float x) { return (int) x; }
-            @Override public int getCursorY(float y) { return (int) y; }
-        };
+        TerminalView view = new TerminalView(RuntimeEnvironment.getApplication(), null);
+        view.setTextSize(20);
         TerminalOutput output = new TerminalOutput() {
             @Override public void write(byte[] data, int offset, int count) {}
             @Override public void titleChanged(String oldTitle, String newTitle) {}
@@ -43,22 +37,26 @@ public class TextSelectionCursorControllerTest {
         TextSelectionHandleView end = ReflectionHelpers.getField(controller, "mEndHandle");
         int[] selection = new int[4];
 
-        longPress(controller, 0);
-        controller.updatePosition(start, 2, 0);
+        float cellWidth = view.mRenderer.getFontWidth();
+        int firstRowY = ReflectionHelpers.getField(view.mRenderer, "mFontLineSpacingAndAscent");
+        // getCursorY accounts for the selection handle's 40-pixel touch offset.
+        int dragY = view.getPointY(0) + 40;
+        longPress(controller, 0, firstRowY);
+        controller.updatePosition(start, (int) Math.ceil(2 * cellWidth), dragY);
         controller.getSelectors(selection);
         assertArrayEquals(new int[] { 0, 0, 2, 2 }, selection);
         assertEquals("中", controller.getSelectedText());
-        controller.updatePosition(end, 0, 0);
+        controller.updatePosition(end, 0, dragY);
         controller.getSelectors(selection);
         assertArrayEquals(new int[] { 0, 0, 2, 2 }, selection);
         assertEquals("中", controller.getSelectedText());
 
-        longPress(controller, 6);
+        longPress(controller, 6.5f * cellWidth, firstRowY);
         assertEquals("Z", controller.getSelectedText());
     }
 
-    private static void longPress(TextSelectionCursorController controller, int column) {
-        MotionEvent event = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, column, 0, 0);
+    private static void longPress(TextSelectionCursorController controller, float x, float y) {
+        MotionEvent event = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, x, y, 0);
         try {
             controller.setInitialTextSelectionPosition(event);
         } finally {
